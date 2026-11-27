@@ -1,37 +1,49 @@
 # GoQueue
 
-Distributed job queue system in Go with API, Worker, Scheduler and PostgreSQL/Redis backend.
+GoQueue is a distributed background job queue written in Go. It exposes a REST API for submitting and inspecting jobs, while separate worker processes claim and execute jobs stored in PostgreSQL.
 
-## Overview
+This project demonstrates a layered Go service, concurrent workers, PostgreSQL job claiming with `FOR UPDATE SKIP LOCKED`, retry handling with exponential backoff and jitter, and recovery of jobs left running after a worker stops. Email and payment handlers are simulations; webhook delivery is simulated as well, so this is a portfolio and learning project rather than a production payment or notification service.
 
-GoQueue is a background job processing system built around a polling-based worker model. Jobs are submitted via REST API, persisted in PostgreSQL, and processed by a configurable worker pool. Workers claim jobs using row-level locking (FOR UPDATE SKIP LOCKED) to prevent double-processing across concurrent goroutines.
+## Features
 
-## Quick Start
+- Separate API and worker services, with a configurable worker pool (`MAX_WORKERS`).
+- PostgreSQL persistence and atomic job claiming to coordinate concurrent workers.
+- Four queues: `default`, `email`, `payment`, and `webhook`, with queue-specific payload validation.
+- Failed-job retries with exponential backoff and jitter, plus a janitor that requeues jobs with expired locks.
+- Goose-managed database migrations and unit and PostgreSQL integration tests.
+- Health endpoints for the API (`/health`) and worker (`:8081/health`).
 
-### Prerequisites
+## Quick start
+
+### Requirements
 
 - Go 1.25+
-- Docker & Docker Compose
+- Docker with Docker Compose
 - Make
 
-### Installation
+### Run the services
 
 ```bash
 git clone https://github.com/joshua-sajeev/goqueue.git
 cd goqueue
 cp deployments/.env.example deployments/.env
-# Edit deployments/.env with your credentials
+# Edit deployments/.env if needed, then start PostgreSQL, the API, and a worker.
 make up
 ```
 
-API available at `http://localhost:8080`
-
-### Basic Usage
+The API listens on `http://localhost:8080`. The development Compose setup runs database migrations when the API starts. Check readiness with:
 
 ```bash
-# Create a job
+curl http://localhost:8080/health
+```
+
+### Submit and inspect a job
+
+The example uses the `email` queue. Its handler simulates sending and returns a result; it does not send a real email.
+
+```bash
 curl -X POST http://localhost:8080/jobs/create \
-  -H "Content-Type: application/json" \
+  -H 'Content-Type: application/json' \
   -d '{
     "queue": "email",
     "payload": {
@@ -41,68 +53,59 @@ curl -X POST http://localhost:8080/jobs/create \
     }
   }'
 
-# Get job status
+# Use the job ID returned by the create request.
 curl http://localhost:8080/jobs/1
-
-# List jobs
-curl http://localhost:8080/jobs?queue=email
+curl 'http://localhost:8080/jobs?queue=email'
 ```
 
-## Documentation
+The create endpoint returns the submitted job data; use the listed or retrieved job to see its persisted status and result.
 
-- **[API.md](./docs/API.md)** - API endpoints and examples
-- **[ARCHITECTURE.md](./docs/ARCHITECTURE.md)** - System design and components
-- **[DEVELOPMENT.md](./docs/DEVELOPMENT.md)** - Setup and contribution guide
-- **[ERRORS.md](./docs/ERRORS.md)** - Troubleshooting guide
+## Project structure
 
-## Key Features
+```text
+cmd/                 API and worker entry points
+internal/app/        Service wiring and lifecycle
+internal/job/        Job API, service, and validation
+internal/worker/     Worker loop and queue handlers
+internal/pool/       Worker pool and stuck-job janitor
+internal/storage/    PostgreSQL repository
+migrations/          Goose SQL migrations
+test/integration/    PostgreSQL integration tests and benchmarks
+```
 
-- REST API with Gin — create, fetch, update, and list jobs
-- Worker pool — configurable number of concurrent workers (MAX_WORKERS env)
-- Atomic job locking — FOR UPDATE SKIP LOCKED prevents double-processing
-- Exponential backoff with jitter — failed jobs retry with 10s base, 1h cap, ±20% jitter
-- Janitor goroutine — auto-recovers stuck jobs (locked longer than 2× lock duration)
-- Three job queues — email, payment, webhook with per-queue payload validation
-- DB migrations — Goose-managed schema versioning
-- Comprehensive tests — unit tests with mocks, integration tests against real PostgreSQL via dockertest
-
-## Common Commands
+## Common commands
 
 ```bash
-make up              # Start API + Worker + Postgres
-make down            # Stop all services
-make logs            # Tail all logs
-make api-logs        # Tail API logs only
-make worker-logs     # Tail worker logs only
-make migrate-up      # Run pending migrations
-make migrate-status  # Check migration state
-make db-connect      # PostgreSQL shell
-make test            # Run all unit tests
-make bench           # Run benchmarks
-make help            # Full command reference
+make up              # Start API, worker, and PostgreSQL
+make down            # Stop services
+make logs            # Tail all service logs
+make migrate-status  # Show migration status
+make test            # Run Go tests
+make bench           # Run Go benchmarks
+make help            # Show all Make targets
 ```
 
 ## Testing
 
 ```bash
-go test ./...                          # All unit tests
-go test -v ./...                       # Verbose
-go test -coverprofile=coverage.out ./... && go tool cover -html=coverage.out
-
-# Integration tests (requires Docker)
-go test -run=NONE -bench=. -benchmem ./test/integration   # Benchmarks
-go test ./test/integration/... -v                          # Integration tests
+go test ./...                             # Unit and package tests
+go test -coverprofile=coverage.out ./...  # Collect coverage
+go test ./test/integration/... -v         # PostgreSQL integration tests (Docker required)
+go test -run=NONE -bench=. -benchmem ./test/integration  # Integration benchmarks
 ```
 
-## Contributing
+## Configuration and security
 
-1. Fork the repository
-2. Create feature branch
-3. Write tests
-4. Submit pull request
+PostgreSQL connection settings are required in `deployments/.env`; see [`deployments/.env.example`](./deployments/.env.example). `MAX_WORKERS` defaults to 10. The API currently has no authentication, so run it only in a trusted local or development environment.
 
-See [DEVELOPMENT.md](./docs/DEVELOPMENT.md) for details.
+## Documentation
+
+- [API reference](./docs/API.md)
+- [Architecture](./docs/ARCHITECTURE.md)
+- [Development guide](./docs/DEVELOPMENT.md)
+- [Troubleshooting](./docs/ERRORS.md)
+- [Benchmarks](./docs/BENCHMARKS.md)
 
 ## License
 
-MIT License - see [LICENCE](LICENCE) file.
+MIT; see [LICENCE](./LICENCE).
